@@ -763,6 +763,70 @@ var _ = Describe("Status Update", func() {
 			Expect(vmi.Status.Interfaces).To(Equal(expectedInterfacesStatus))
 		})
 	})
+
+	Context("claim-backed Multus network (multus + resourceClaim)", func() {
+		const (
+			claimName = "gpu-vf"
+			request   = "vf"
+		)
+
+		newClaimBackedVMI := func(opts ...libvmi.Option) *v1.VirtualMachineInstance {
+			return libvmi.New(append([]libvmi.Option{
+				libvmi.WithNamespace(testNamespace),
+				libvmi.WithInterface(libvmi.NewInterface(secondaryNetworkName, libvmi.WithSRIOVBinding())),
+				libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(
+					secondaryNetworkName, secondaryNetworkAttachmentDefinitionName, claimName, request,
+				)),
+			}, opts...)...)
+		}
+
+		newPodWithClaim := func(vmi *v1.VirtualMachineInstance) *k8scorev1.Pod {
+			pod := newPodFromVMI(vmi, map[string]string{
+				networkv1.NetworkAttachmentAnnot: multusNetworksAnnotation,
+				networkv1.NetworkStatusAnnot:     multusNetworkStatusWithPrimaryAndSecondaryNets,
+			})
+			pod.Status.ResourceClaimStatuses = []k8scorev1.PodResourceClaimStatus{
+				{Name: claimName, ResourceClaimName: new("virt-launcher-gpu-vf-abcde")},
+			}
+			return pod
+		}
+
+		DescribeTable("should report a single interface status from the Multus path",
+			func(draEnabled bool, expectedInfoSource string) {
+				statusUpdater = controllers.NewVMIStatusUpdater(stubClusterConfigProvider{draEnabled: draEnabled})
+				vmi := newClaimBackedVMI()
+
+				Expect(statusUpdater.Update(vmi, newPodWithClaim(vmi))).To(Succeed())
+
+				Expect(vmi.Status.Interfaces).To(Equal([]v1.VirtualMachineInstanceNetworkInterface{{
+					Name:             secondaryNetworkName,
+					PodInterfaceName: "pod7e0055a6880",
+					InfoSource:       expectedInfoSource,
+				}}))
+			},
+			Entry("with the NetworkDevicesWithDRA gate enabled", true,
+				vmispec.NewInfoSource(vmispec.InfoSourceMultusStatus, vmispec.InfoSourcePodStatus)),
+			Entry("with the NetworkDevicesWithDRA gate disabled", false, vmispec.InfoSourceMultusStatus),
+		)
+
+		It("should keep a single interface status when it already exists", func() {
+			statusUpdater = controllers.NewVMIStatusUpdater(stubClusterConfigProvider{draEnabled: true})
+			existingInterfacesStatus := []v1.VirtualMachineInstanceNetworkInterface{{
+				Name:             secondaryNetworkName,
+				MAC:              "8a:37:d9:e7:0f:18",
+				InterfaceName:    "eth1",
+				PodInterfaceName: "pod7e0055a6880",
+				InfoSource: vmispec.NewInfoSource(
+					vmispec.InfoSourceDomain, vmispec.InfoSourceGuestAgent, vmispec.InfoSourceMultusStatus, vmispec.InfoSourcePodStatus,
+				),
+			}}
+			vmi := newClaimBackedVMI(libvmistatus.WithStatus(libvmistatus.New(WithInterfacesStatus(existingInterfacesStatus))))
+
+			Expect(statusUpdater.Update(vmi, newPodWithClaim(vmi))).To(Succeed())
+
+			Expect(vmi.Status.Interfaces).To(Equal(existingInterfacesStatus))
+		})
+	})
 })
 
 func newPodFromVMI(vmi *v1.VirtualMachineInstance, annotations map[string]string) *k8scorev1.Pod {

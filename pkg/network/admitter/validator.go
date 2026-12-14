@@ -28,6 +28,7 @@ import (
 type clusterConfigChecker interface {
 	IsBridgeInterfaceOnPodNetworkEnabled() bool
 	NetworkDevicesWithDRAGateEnabled() bool
+	MultiSourceNetworksGateEnabled() bool
 	PortRangesSpecGateEnabled() bool
 }
 
@@ -50,6 +51,7 @@ func (v Validator) Validate() []metav1.StatusCause {
 
 	causes = append(causes, validateSinglePodNetwork(v.field, v.vmiSpec)...)
 	causes = append(causes, validateSingleNetworkSource(v.field, v.vmiSpec)...)
+	causes = append(causes, validateMultiSourceNetworks(v.field, v.vmiSpec, v.configChecker)...)
 	causes = append(causes, validateMultusNetworkSource(v.field, v.vmiSpec)...)
 	causes = append(causes, validateInterfaceStateValue(v.field, v.vmiSpec)...)
 	causes = append(causes, validateInterfaceBinding(v.field, v.vmiSpec, v.configChecker)...)

@@ -222,6 +222,51 @@ var _ = Describe("Template", func() {
 			})
 		})
 
+		Context("claim-backed Multus network resource claims", func() {
+			const (
+				computeContainerName = "compute"
+				vmiName              = "testvmi"
+			)
+
+			It("should add the network claim next to the GPU claim of the same ResourceClaim when the gate is enabled", func() {
+				config, kvStore, svc = configFactory(defaultArch)
+				enableFeatureGate(featuregate.MultiSourceNetworksGate)
+
+				pod, err := svc.RenderLaunchManifest(newVMIWithClaimBackedMultusNetwork(vmiName, true))
+				Expect(err).ToNot(HaveOccurred())
+				containers := pod.Spec.Containers
+				Expect(containers[0].Name).To(Equal(computeContainerName))
+				Expect(containers[0].Resources.Claims).To(Equal([]k8sv1.ResourceClaim{
+					{Name: "gpu-vf", Request: "gpu"},
+					{Name: "gpu-vf", Request: "vf"},
+				}))
+				Expect(pod.Spec.ResourceClaims).To(Equal([]k8sv1.PodResourceClaim{
+					{Name: "gpu-vf", ResourceClaimTemplateName: new("gpu-vf-template")},
+				}))
+			})
+
+			It("should not add the network claim when the gate is disabled", func() {
+				config, kvStore, svc = configFactory(defaultArch)
+
+				pod, err := svc.RenderLaunchManifest(newVMIWithClaimBackedMultusNetwork(vmiName, true))
+				Expect(err).ToNot(HaveOccurred())
+				Expect(pod.Spec.Containers[0].Resources.Claims).To(Equal([]k8sv1.ResourceClaim{
+					{Name: "gpu-vf", Request: "gpu"},
+				}))
+			})
+
+			It("should not add claims for a regular Multus network next to a claim-backed one", func() {
+				config, kvStore, svc = configFactory(defaultArch)
+				enableFeatureGate(featuregate.MultiSourceNetworksGate)
+
+				pod, err := svc.RenderLaunchManifest(newVMIWithClaimBackedMultusNetwork(vmiName, true))
+				Expect(err).ToNot(HaveOccurred())
+				for _, claim := range pod.Spec.Containers[0].Resources.Claims {
+					Expect(claim.Name).To(Equal("gpu-vf"))
+				}
+			})
+		})
+
 		Context("CPU DRA resource claims", func() {
 			const (
 				computeContainerName = "compute"
@@ -6349,6 +6394,36 @@ func newVMIWithDRANetwork(name string) *v1.VirtualMachineInstance {
 			Name:                      "net-claim",
 			ResourceClaimTemplateName: new("net-claim-template"),
 		},
+	}
+	return vmi
+}
+
+// newVMIWithClaimBackedMultusNetwork returns a VMI with a DRA GPU and, when claimBacked is true,
+// a Multus SR-IOV network whose VF is requested from the same ResourceClaim.
+// It also has a regular (device-plugin) SR-IOV Multus network.
+func newVMIWithClaimBackedMultusNetwork(name string, claimBacked bool) *v1.VirtualMachineInstance {
+	vmi := api.NewMinimalVMI(name)
+	vmi.Spec.Domain.Devices.GPUs = []v1.GPU{{
+		Name:         "gpu1",
+		ClaimRequest: &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "gpu"},
+	}}
+	vmi.Spec.Domain.Devices.Interfaces = []v1.Interface{
+		{Name: "sriov-net", InterfaceBindingMethod: v1.InterfaceBindingMethod{SRIOV: &v1.InterfaceSRIOV{}}},
+		{Name: "dp-sriov", InterfaceBindingMethod: v1.InterfaceBindingMethod{SRIOV: &v1.InterfaceSRIOV{}}},
+	}
+	sriovNet := v1.Network{
+		Name:          "sriov-net",
+		NetworkSource: v1.NetworkSource{Multus: &v1.MultusNetwork{NetworkName: "vf-nad"}},
+	}
+	if claimBacked {
+		sriovNet.ResourceClaim = &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "vf"}
+	}
+	vmi.Spec.Networks = []v1.Network{
+		sriovNet,
+		{Name: "dp-sriov", NetworkSource: v1.NetworkSource{Multus: &v1.MultusNetwork{NetworkName: "dp-sriov-nad"}}},
+	}
+	vmi.Spec.ResourceClaims = []v1.VirtualMachineInstanceResourceClaim{
+		{Name: "gpu-vf", ResourceClaimTemplateName: new("gpu-vf-template")},
 	}
 	return vmi
 }

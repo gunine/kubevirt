@@ -234,4 +234,62 @@ var _ = Describe("IsRestartRequired", func() {
 
 		Expect(vmliveupdate.IsRestartRequired(vm, vmi)).To(BeTrue())
 	})
+
+	Context("claim-backed Multus network", func() {
+		const (
+			claimName = "gpu-vf"
+			request   = "vf"
+		)
+
+		migratable := []v1.VirtualMachineInstanceCondition{
+			{Type: v1.VirtualMachineInstanceIsMigratable, Status: k8sv1.ConditionTrue},
+		}
+
+		It("should require restart when a claim-backed Multus network is added", func() {
+			vmi := libvmi.New(
+				libvmi.WithInterface(libvmi.NewInterface(v1.DefaultPodNetwork().Name, libvmi.WithMasqueradeBinding())),
+				libvmi.WithNetwork(v1.DefaultPodNetwork()),
+			)
+			vmi.Status.Conditions = migratable
+			vm := libvmi.NewVirtualMachine(vmi).DeepCopy()
+			vm.Spec.Template.Spec.Domain.Devices.Interfaces = append(vm.Spec.Template.Spec.Domain.Devices.Interfaces,
+				libvmi.NewInterface(secondaryNetName1, libvmi.WithSRIOVBinding()))
+			vm.Spec.Template.Spec.Networks = append(vm.Spec.Template.Spec.Networks,
+				*libvmi.ClaimBackedMultusNetwork(secondaryNetName1, secondaryNADName1, claimName, request))
+
+			Expect(vmliveupdate.IsRestartRequired(vm, vmi)).To(BeTrue())
+		})
+
+		DescribeTable("should require restart on NAD name change regardless of migratability",
+			func(conditions []v1.VirtualMachineInstanceCondition) {
+				vmi := libvmi.New(
+					libvmi.WithInterface(libvmi.NewInterface(secondaryNetName1, libvmi.WithSRIOVBinding())),
+					libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(secondaryNetName1, secondaryNADName1, claimName, request)),
+				)
+				vmi.Status.Conditions = conditions
+
+				vm := libvmi.NewVirtualMachine(vmi).DeepCopy()
+				vm.Spec.Template.Spec.Networks[0] = *libvmi.ClaimBackedMultusNetwork(
+					secondaryNetName1, secondaryNADName2, claimName, request,
+				)
+
+				Expect(vmliveupdate.IsRestartRequired(vm, vmi)).To(BeTrue())
+			},
+			Entry("when VM is migratable", migratable),
+			Entry("when VM is non-migratable", []v1.VirtualMachineInstanceCondition{
+				{Type: v1.VirtualMachineInstanceIsMigratable, Status: k8sv1.ConditionFalse},
+			}),
+		)
+
+		It("should not require restart when nothing changed", func() {
+			vmi := libvmi.New(
+				libvmi.WithInterface(libvmi.NewInterface(secondaryNetName1, libvmi.WithSRIOVBinding())),
+				libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(secondaryNetName1, secondaryNADName1, claimName, request)),
+			)
+			vmi.Status.Conditions = migratable
+			vm := libvmi.NewVirtualMachine(vmi).DeepCopy()
+
+			Expect(vmliveupdate.IsRestartRequired(vm, vmi)).To(BeFalse())
+		})
+	})
 })

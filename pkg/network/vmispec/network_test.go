@@ -169,6 +169,67 @@ var _ = Describe("Network", func() {
 			Expect(tuples).To(BeEmpty())
 		})
 	})
+
+	Context("multi-source networks", func() {
+		claimBacked := *libvmi.ClaimBackedMultusNetwork("sriov-net", "vf-nad", "gpu-vf", "vf")
+		claimBackedDefault := v1.Network{
+			Name:          "default-dra",
+			Multus:        &v1.MultusNetwork{NetworkName: "nad", Default: true},
+			ResourceClaim: &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "vf"},
+		}
+		podWithClaim := v1.Network{
+			Name:          "pod-dra",
+			Pod:           &v1.PodNetwork{},
+			ResourceClaim: &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "vf"},
+		}
+
+		DescribeTable("classification", func(net v1.Network, isDRA, isClaimBackedMultus, isSecondaryMultus bool) {
+			Expect(vmispec.IsDRANetwork(net)).To(Equal(isDRA))
+			Expect(vmispec.IsClaimBackedMultusNetwork(net)).To(Equal(isClaimBackedMultus))
+			Expect(vmispec.IsSecondaryMultusNetwork(net)).To(Equal(isSecondaryMultus))
+		},
+			Entry("pod network", podNetwork, false, false, false),
+			Entry("multus secondary network", multusSecondaryNetwork1, false, false, true),
+			Entry("multus default network", multusDefaultNetwork, false, false, false),
+			Entry("DRA network", draNetwork, true, false, false),
+			Entry("multus + resourceClaim network", claimBacked, false, true, true),
+			Entry("multus default + resourceClaim network", claimBackedDefault, false, false, false),
+			Entry("pod + resourceClaim network", podWithClaim, false, false, false),
+		)
+
+		DescribeTable("NetworkClaimRequest", func(net v1.Network, expected *v1.ClaimRequest) {
+			Expect(vmispec.NetworkClaimRequest(net)).To(Equal(expected))
+		},
+			Entry("DRA network", draNetwork, &v1.ClaimRequest{ClaimName: "sriov", RequestName: "vf1"}),
+			Entry("claim-backed Multus network", claimBacked, &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "vf"}),
+			Entry("multus secondary network", multusSecondaryNetwork1, nil),
+			Entry("multus default + resourceClaim network", claimBackedDefault, nil),
+			Entry("pod + resourceClaim network", podWithClaim, nil),
+		)
+
+		It("HasDRANetwork should not count claim-backed Multus networks", func() {
+			Expect(vmispec.HasDRANetwork([]v1.Network{podNetwork, claimBacked})).To(BeFalse())
+			Expect(vmispec.HasClaimBackedMultusNetwork([]v1.Network{podNetwork, claimBacked})).To(BeTrue())
+			Expect(vmispec.HasClaimBackedMultusNetwork([]v1.Network{podNetwork, draNetwork})).To(BeFalse())
+		})
+
+		It("should filter claim-backed Multus networks as Multus non-default networks", func() {
+			Expect(vmispec.FilterMultusNonDefaultNetworks([]v1.Network{podNetwork, claimBacked, draNetwork})).
+				To(Equal([]v1.Network{claimBacked}))
+		})
+
+		It("should extract tuples per network kind", func() {
+			spec := &v1.VirtualMachineInstanceSpec{Networks: []v1.Network{
+				podNetwork,
+				claimBacked,
+				draNetwork,
+				*libvmi.ClaimBackedMultusNetwork("sriov-dup", "vf-nad", "gpu-vf", "vf"),
+				*libvmi.ClaimBackedMultusNetwork("sriov-invalid", "vf-nad", "gpu-vf", ""),
+			}}
+			Expect(vmispec.ExtractClaimBackedMultusNetworkClaimRequestTuples(spec)).To(Equal(map[string]int{"gpu-vf/vf": 1}))
+			Expect(vmispec.ExtractDRANetworkClaimRequestTuples(spec)).To(Equal(map[string]int{"sriov/vf1": 2}))
+		})
+	})
 })
 
 func createMultusSecondaryNetwork(name, networkName string) v1.Network {

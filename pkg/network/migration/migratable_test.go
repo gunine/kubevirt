@@ -105,6 +105,13 @@ var _ = Describe("VerifyVMIMigratable", func() {
 			),
 			draGateEnabled,
 		),
+		Entry("when the VMI uses a claim-backed Multus network backed by a ResourceClaimTemplate",
+			newClaimBackedMultusVMI(v1.VirtualMachineInstanceResourceClaim{
+				Name:                      "claim0",
+				ResourceClaimTemplateName: new("claim-template"),
+			}),
+			draGateEnabled,
+		),
 	)
 
 	DescribeTable("shouldn't allow migration", func(vmi *v1.VirtualMachineInstance, isDRAEnabled bool) {
@@ -127,6 +134,20 @@ var _ = Describe("VerifyVMIMigratable", func() {
 				libvmi.WithNetwork(v1.DefaultPodNetwork()),
 			),
 			draGateEnabled,
+		),
+		Entry("when the VMI uses a claim-backed Multus network backed by a ResourceClaim",
+			newClaimBackedMultusVMI(v1.VirtualMachineInstanceResourceClaim{
+				Name:              "claim0",
+				ResourceClaimName: new("existing-claim"),
+			}),
+			draGateEnabled,
+		),
+		Entry("when the VMI uses a claim-backed Multus network backed by a ResourceClaim and the DRA gate is disabled",
+			newClaimBackedMultusVMI(v1.VirtualMachineInstanceResourceClaim{
+				Name:              "claim0",
+				ResourceClaimName: new("existing-claim"),
+			}),
+			!draGateEnabled,
 		),
 		Entry("when the VMI uses a DRA network backed by a ResourceClaim",
 			newDRAVMI(v1.VirtualMachineInstanceResourceClaim{
@@ -164,6 +185,18 @@ func newDRAVMI(claim v1.VirtualMachineInstanceResourceClaim, opts ...libvmi.Opti
 	return libvmi.New(slices.Concat([]libvmi.Option{
 		libvmi.WithInterface(libvmi.NewInterface(netName, libvmi.WithBindingPlugin(v1.PluginBinding{Name: "draBinding"}))),
 		libvmi.WithNetwork(libvmi.DRANetwork(netName, claim.Name, "req0")),
+		libvmi.WithResourceClaim(claim),
+	}, opts)...)
+}
+
+func newClaimBackedMultusVMI(claim v1.VirtualMachineInstanceResourceClaim, opts ...libvmi.Option) *v1.VirtualMachineInstance {
+	const netName = "net1"
+
+	return libvmi.New(slices.Concat([]libvmi.Option{
+		libvmi.WithInterface(*v1.DefaultMasqueradeNetworkInterface()),
+		libvmi.WithNetwork(v1.DefaultPodNetwork()),
+		libvmi.WithInterface(libvmi.NewInterface(netName, libvmi.WithSRIOVBinding())),
+		libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(netName, "vf-nad", claim.Name, "req0")),
 		libvmi.WithResourceClaim(claim),
 	}, opts)...)
 }

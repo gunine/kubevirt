@@ -104,7 +104,7 @@ var _ = Describe("Validate network source", func() {
 	})
 
 	DescribeTable("should reject when resourceClaim is combined with another network type",
-		func(networkSource v1.NetworkSource) {
+		func(networkSource v1.NetworkSource, expectedMessage string) {
 			vmi := libvmi.New(
 				libvmi.WithInterface(libvmi.NewInterface("default", libvmi.WithBindingPlugin(v1.PluginBinding{Name: "netbinding"}))),
 				libvmi.WithResourceClaim(v1.VirtualMachineInstanceResourceClaim{Name: "claim1", ResourceClaimName: new("claim1")}),
@@ -118,10 +118,12 @@ var _ = Describe("Validate network source", func() {
 
 			validator := admitter.NewValidator(k8sfield.NewPath("fake"), &vmi.Spec, stubClusterConfigChecker{networkDRAEnabled: true})
 			causes := validator.Validate()
-			Expect(causes).To(ContainElement(HaveField("Message", "should have only one network type")))
+			Expect(causes).To(ContainElement(HaveField("Message", expectedMessage)))
 		},
-		Entry("pod network", v1.NetworkSource{Pod: &v1.PodNetwork{}}),
-		Entry("multus network", v1.NetworkSource{Multus: &v1.MultusNetwork{NetworkName: "default1"}}),
+		Entry("pod network", v1.NetworkSource{Pod: &v1.PodNetwork{}},
+			`network "default": combining the pod source with other network sources is not supported`),
+		Entry("multus network without the MultiSourceNetworks gate", v1.NetworkSource{Multus: &v1.MultusNetwork{NetworkName: "default1"}},
+			`network "default" combines multus and resourceClaim sources but the MultiSourceNetworks feature gate is not enabled`),
 	)
 
 	It("should reject multus network source without networkName", func() {

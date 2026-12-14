@@ -143,6 +143,12 @@ const (
 	// resources to be attached to VMs using the natural networks API.
 	NetworkDevicesWithDRAGate = "NetworkDevicesWithDRA"
 
+	// Owner: SIG network
+	// Alpha: v1.11.0
+	//
+	// MultiSourceNetworksGate allows a secondary network to combine a non-default multus source with a resourceClaim source.
+	MultiSourceNetworksGate = "MultiSourceNetworks"
+
 	// Owner: sig-compute / @awels
 	// Alpha: v1.6.0
 	//
@@ -370,6 +376,7 @@ func init() {
 	RegisterFeatureGate(FeatureGate{Name: CPUsWithDRAGate, State: Alpha})
 	RegisterFeatureGate(FeatureGate{Name: PCINUMAAwareTopologyEnabled, State: Alpha})
 	RegisterFeatureGate(FeatureGate{Name: NetworkDevicesWithDRAGate, State: Beta})
+	RegisterFeatureGate(FeatureGate{Name: MultiSourceNetworksGate, State: Alpha})
 	RegisterFeatureGate(FeatureGate{Name: DecentralizedLiveMigration, State: Alpha})
 	RegisterFeatureGate(FeatureGate{Name: CrossClusterMigrationProxy, State: Alpha})
 	RegisterFeatureGate(FeatureGate{Name: DeclarativeHotplugVolumesGate, State: Beta})

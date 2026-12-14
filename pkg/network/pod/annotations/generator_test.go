@@ -77,6 +77,34 @@ var _ = Describe("Annotations Generator", func() {
 			Expect(annotations).To(HaveKeyWithValue(networkv1.NetworkAttachmentAnnot, expectedValue))
 		})
 
+		It("should generate the same Multus networks annotation for a claim-backed Multus network", func() {
+			newVMI := func(network1 *v1.Network) *v1.VirtualMachineInstance {
+				return libvmi.New(
+					libvmi.WithNamespace(testNamespace),
+					libvmi.WithInterface(*v1.DefaultMasqueradeNetworkInterface()),
+					libvmi.WithInterface(libvmi.NewInterface(network1Name, libvmi.WithSRIOVBinding())),
+					libvmi.WithInterface(libvmi.NewInterface(network2Name, libvmi.WithSRIOVBinding())),
+					libvmi.WithNetwork(v1.DefaultPodNetwork()),
+					libvmi.WithNetwork(network1),
+					libvmi.WithNetwork(libvmi.MultusNetwork(network2Name, networkAttachmentDefinitionName2)),
+				)
+			}
+			generator := annotations.NewGenerator(stubClusterConfig{})
+
+			claimBackedAnnotations, err := generator.Generate(newVMI(
+				libvmi.ClaimBackedMultusNetwork(network1Name, networkAttachmentDefinitionName1, "gpu-vf", "vf"),
+			))
+			Expect(err).NotTo(HaveOccurred())
+			regularAnnotations, err := generator.Generate(newVMI(libvmi.MultusNetwork(network1Name, networkAttachmentDefinitionName1)))
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(claimBackedAnnotations).To(Equal(regularAnnotations))
+			Expect(claimBackedAnnotations).To(HaveKeyWithValue(networkv1.NetworkAttachmentAnnot, "["+
+				"{\"name\":\"test1\",\"namespace\":\"default\",\"interface\":\"pod1b4f0e98519\"},"+
+				"{\"name\":\"test1\",\"namespace\":\"other-namespace\",\"interface\":\"pod49dba5c72f0\"}"+
+				"]"))
+		})
+
 		It("should generate the Multus networks and Multus default network annotations", func() {
 			vmi := libvmi.New(
 				libvmi.WithNamespace(testNamespace),
@@ -358,6 +386,27 @@ var _ = Describe("Annotations Generator", func() {
 				`]`
 
 			podAnnotations := map[string]string{networkv1.NetworkStatusAnnot: multusNetworkStatusWithPrimaryAndSRIOVSecondaryNet}
+
+			generator := annotations.NewGenerator(clusterConfig)
+			actualAnnotations := generator.GenerateFromActivePod(vmi, newStubVirtLauncherPod(vmi, podAnnotations))
+
+			Expect(actualAnnotations).To(HaveKeyWithValue(
+				downwardapi.NetworkInfoAnnot,
+				`{"interfaces":[{"network":"doo","deviceInfo":{"type":"pci","version":"1.0.0","pci":{"pci-address":"0000:65:00.3"}}}]}`,
+			))
+		})
+
+		It("Should generate the network info annotation for an SR-IOV interface of a claim-backed Multus network", func() {
+			vmi := libvmi.New(
+				libvmi.WithNamespace(testNamespace),
+				libvmi.WithInterface(libvmi.NewInterface(networkName3, libvmi.WithSRIOVBinding())),
+				libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(networkName3, networkAttachmentDefinitionName3, "gpu-vf", "vf")),
+			)
+
+			podAnnotations := map[string]string{networkv1.NetworkStatusAnnot: `[` +
+				`{"name":"k8s-pod-network","ips":["10.244.196.146","fd10:244::c491"],"default":true,"dns":{}},` +
+				multusNetworkStatusEntryForSRIOV +
+				`]`}
 
 			generator := annotations.NewGenerator(clusterConfig)
 			actualAnnotations := generator.GenerateFromActivePod(vmi, newStubVirtLauncherPod(vmi, podAnnotations))

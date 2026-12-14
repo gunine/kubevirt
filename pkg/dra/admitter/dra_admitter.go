@@ -44,6 +44,7 @@ type clusterConfigProvider interface {
 	GPUsWithDRAGateEnabled() bool
 	HostDevicesWithDRAEnabled() bool
 	NetworkDevicesWithDRAGateEnabled() bool
+	MultiSourceNetworksGateEnabled() bool
 }
 
 func NewValidator(field *k8sfield.Path, vmiSpec *v1.VirtualMachineInstanceSpec, clusterConfig clusterConfigProvider) *Validator {
@@ -77,9 +78,16 @@ func validateCreationDRA(
 	hdCauses, hdClaimNames, hdClaimRequestPairs := validateDRAHostDevices(field, spec.Domain.Devices.HostDevices, clusterConfig)
 	causes = append(causes, hdCauses...)
 
-	var netClaimRequestPairs map[string]int
+	netClaimRequestPairs := map[string]int{}
 	if clusterConfig.NetworkDevicesWithDRAGateEnabled() {
 		netClaimRequestPairs = vmispec.ExtractDRANetworkClaimRequestTuples(spec)
+	}
+	if clusterConfig.MultiSourceNetworksGateEnabled() {
+		for key, idx := range vmispec.ExtractClaimBackedMultusNetworkClaimRequestTuples(spec) {
+			if firstIdx, exists := netClaimRequestPairs[key]; !exists || idx < firstIdx {
+				netClaimRequestPairs[key] = idx
+			}
+		}
 	}
 
 	duplicateChecker := newPairDuplicateChecker()

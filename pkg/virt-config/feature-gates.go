@@ -178,6 +178,10 @@ func (config *ClusterConfig) NetworkDevicesWithDRAGateEnabled() bool {
 	return config.IsFeatureGateEnabled(featuregate.NetworkDevicesWithDRAGate)
 }
 
+func (config *ClusterConfig) MultiSourceNetworksGateEnabled() bool {
+	return config.IsFeatureGateEnabled(featuregate.MultiSourceNetworksGate)
+}
+
 func (config *ClusterConfig) AnyDeviceDRAGateEnabled() bool {
 	return config.GPUsWithDRAGateEnabled() ||
 		config.HostDevicesWithDRAEnabled() ||

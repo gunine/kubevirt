@@ -68,15 +68,10 @@ func validateSinglePodNetwork(field *k8sfield.Path, spec *v1.VirtualMachineInsta
 func validateSingleNetworkSource(field *k8sfield.Path, spec *v1.VirtualMachineInstanceSpec) []metav1.StatusCause {
 	var causes []metav1.StatusCause
 	for idx, net := range spec.Networks {
-		networkTypeCount := 0
-		if net.Pod != nil {
-			networkTypeCount++
-		}
-		if net.Multus != nil {
-			networkTypeCount++
-		}
-		if vmispec.IsDRANetwork(net) {
-			networkTypeCount++
+		networkTypeCount := countNetworkSources(net)
+		if networkTypeCount > 1 && net.ResourceClaim != nil {
+			// Multiple sources that include a resourceClaim are validated by validateMultiSourceNetworks.
+			continue
 		}
 
 		if networkTypeCount == 0 {
@@ -94,6 +89,20 @@ func validateSingleNetworkSource(field *k8sfield.Path, spec *v1.VirtualMachineIn
 		}
 	}
 	return causes
+}
+
+func countNetworkSources(net v1.Network) int {
+	count := 0
+	if net.Pod != nil {
+		count++
+	}
+	if net.Multus != nil {
+		count++
+	}
+	if net.ResourceClaim != nil {
+		count++
+	}
+	return count
 }
 
 func validateMultusNetworkSource(field *k8sfield.Path, spec *v1.VirtualMachineInstanceSpec) []metav1.StatusCause {

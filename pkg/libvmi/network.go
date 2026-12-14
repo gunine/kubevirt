@@ -171,6 +171,21 @@ func DRANetwork(name, claimName, requestName string) *kvirtv1.Network {
 	}
 }
 
+// ClaimBackedMultusNetwork returns a secondary Multus Network whose device is allocated
+// through the given resourceClaim on the same network.
+func ClaimBackedMultusNetwork(name, nadName, claimName, requestName string) *kvirtv1.Network {
+	return &kvirtv1.Network{
+		Name: name,
+		Multus: &kvirtv1.MultusNetwork{
+			NetworkName: nadName,
+		},
+		ResourceClaim: &kvirtv1.ClaimRequest{
+			ClaimName:   claimName,
+			RequestName: requestName,
+		},
+	}
+}
+
 // PodNetwork returns a pod Network with the given name.
 func PodNetwork(name string) *kvirtv1.Network {
 	return &kvirtv1.Network{

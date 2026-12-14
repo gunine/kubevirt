@@ -32,6 +32,7 @@ func TestAdmitter(t *testing.T) {
 type stubClusterConfigChecker struct {
 	bridgeBindingOnPodNetEnabled bool
 	networkDRAEnabled            bool
+	multiSourceNetworksEnabled   bool
 	portRangesSpecGateEnabled    bool
 }
 
@@ -45,4 +46,8 @@ func (s stubClusterConfigChecker) NetworkDevicesWithDRAGateEnabled() bool {
 
 func (s stubClusterConfigChecker) PortRangesSpecGateEnabled() bool {
 	return s.portRangesSpecGateEnabled
+}
+
+func (s stubClusterConfigChecker) MultiSourceNetworksGateEnabled() bool {
+	return s.multiSourceNetworksEnabled
 }

@@ -437,6 +437,26 @@ var _ = Describe("Resource pod spec renderer", func() {
 			Expect(claims[0].Request).To(Equal("net-request"))
 		})
 
+		It("should add claims only for claim-backed Multus networks", func() {
+			networks := []v1.Network{
+				{Name: "pod-net", Pod: &v1.PodNetwork{}},
+				{Name: "multus-net", Multus: &v1.MultusNetwork{NetworkName: "nad"}},
+				{
+					Name:          "claim-backed",
+					Multus:        &v1.MultusNetwork{NetworkName: "vf-nad"},
+					ResourceClaim: &v1.ClaimRequest{ClaimName: "gpu-vf", RequestName: "vf"},
+				},
+				{Name: "dra-net", ResourceClaim: &v1.ClaimRequest{ClaimName: "net-claim", RequestName: "net-request"}},
+			}
+
+			Expect(NewResourceRenderer(nil, nil, WithClaimBackedMultusNetworks(networks)).Claims()).To(Equal(
+				[]kubev1.ResourceClaim{{Name: "gpu-vf", Request: "vf"}},
+			))
+			Expect(NewResourceRenderer(nil, nil, WithNetworksDRA(networks)).Claims()).To(Equal(
+				[]kubev1.ResourceClaim{{Name: "net-claim", Request: "net-request"}},
+			))
+		})
+
 		It("should add CPU DRA claim to container resources", func() {
 			rr = NewResourceRenderer(nil, nil, WithCPUsDRA())
 

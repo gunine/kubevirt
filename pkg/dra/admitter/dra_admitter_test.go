@@ -43,8 +43,10 @@ const (
 )
 
 type fakeConfigChecker struct {
-	gpuDRAEnabled        bool
-	hostDeviceDRAEnabled bool
+	gpuDRAEnabled              bool
+	hostDeviceDRAEnabled       bool
+	networkDRAEnabled          bool
+	multiSourceNetworksEnabled bool
 }
 
 func resourceClaim(name string) v1.VirtualMachineInstanceResourceClaim {
@@ -136,7 +138,11 @@ func (f *fakeConfigChecker) HostDevicesWithDRAEnabled() bool {
 }
 
 func (f *fakeConfigChecker) NetworkDevicesWithDRAGateEnabled() bool {
-	return false
+	return f.networkDRAEnabled
+}
+
+func (f *fakeConfigChecker) MultiSourceNetworksGateEnabled() bool {
+	return f.multiSourceNetworksEnabled
 }
 
 var _ = Describe("DRA Admitter", func() {
@@ -932,6 +938,52 @@ var _ = Describe("DRA Admitter", func() {
 				Field:   "spec.domain.devices.hostDevices[0]",
 			}}))
 		})
+	})
+
+	Context("claim-backed Multus networks", func() {
+		const (
+			gpuNetClaim = "gpu-vf"
+			gpuRequest  = "gpu"
+			vfRequest   = "vf"
+		)
+
+		newVMI := func(netRequestName string) *v1.VirtualMachineInstance {
+			return libvmi.New(
+				libvmi.WithResourceClaim(v1.VirtualMachineInstanceResourceClaim{
+					Name: gpuNetClaim, ResourceClaimTemplateName: new("gpu-vf"),
+				}),
+				libvmi.WithGPU(v1.GPU{
+					Name:         "gpu1",
+					ClaimRequest: &v1.ClaimRequest{ClaimName: gpuNetClaim, RequestName: gpuRequest},
+				}),
+				libvmi.WithInterface(libvmi.NewInterface("sriov-net", libvmi.WithSRIOVBinding())),
+				libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork("sriov-net", "vf-nad", gpuNetClaim, netRequestName)),
+			)
+		}
+
+		BeforeEach(func() {
+			checker.gpuDRAEnabled = true
+		})
+
+		It("should accept a GPU and a network sharing a claim with different requests", func() {
+			checker.multiSourceNetworksEnabled = true
+			vmi := newVMI(vfRequest)
+			Expect(validateCreationDRA(field, &vmi.Spec, checker)).To(BeEmpty())
+		})
+
+		DescribeTable("when a GPU and a network use the same claimName/requestName pair",
+			func(multiSourceEnabled bool, expectedCauses []metav1.StatusCause) {
+				checker.multiSourceNetworksEnabled = multiSourceEnabled
+				vmi := newVMI(gpuRequest)
+				Expect(validateCreationDRA(field, &vmi.Spec, checker)).To(Equal(expectedCauses))
+			},
+			Entry("should reject when the MultiSourceNetworks gate is enabled", true, []metav1.StatusCause{{
+				Type:    metav1.CauseTypeFieldValueDuplicate,
+				Message: "duplicate claimName/requestName pair \"gpu-vf/gpu\" between GPUs[0] and Networks[0]",
+				Field:   "spec.networks[0]",
+			}}),
+			Entry("should not check the network tuple when the MultiSourceNetworks gate is disabled", false, nil),
+		)
 	})
 })
 

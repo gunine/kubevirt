@@ -218,6 +218,22 @@ func WithNetworksDRA(networks []v1.Network) ResourceRendererOption {
 	}
 }
 
+// WithClaimBackedMultusNetworks adds ResourceClaims for secondary Multus networks whose device
+// is allocated through a resourceClaim on the same network.
+// The Multus annotation of such networks is rendered as for any other secondary Multus network.
+func WithClaimBackedMultusNetworks(networks []v1.Network) ResourceRendererOption {
+	return func(r *ResourceRenderer) {
+		for _, net := range networks {
+			if netvmispec.IsClaimBackedMultusNetwork(net) {
+				r.resourceClaims = append(r.resourceClaims, k8sv1.ResourceClaim{
+					Name:    net.NetworkSource.ResourceClaim.ClaimName,
+					Request: net.NetworkSource.ResourceClaim.RequestName,
+				})
+			}
+		}
+	}
+}
+
 func WithHugePages(vmMemory *v1.Memory, memoryOverhead resource.Quantity) ResourceRendererOption {
 	return func(renderer *ResourceRenderer) {
 		hugepageType := k8sv1.ResourceName(k8sv1.ResourceHugePagesPrefix + vmMemory.Hugepages.PageSize)

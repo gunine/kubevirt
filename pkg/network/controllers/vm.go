@@ -159,9 +159,12 @@ func applyDynamicIfaceRequestOnVMI(
 	for _, vmIface := range vm.Spec.Template.Spec.Domain.Devices.Interfaces {
 		vmiIfaceCopy, existsInVMISpec := vmiIndexedInterfaces[vmIface.Name]
 
+		// Interfaces of claim-backed Multus networks are not hotplugged:
+		// the VM is marked RestartRequired instead (see vmliveupdate.IsRestartRequired).
 		shouldHotplugIface := !existsInVMISpec &&
 			vmIface.State != v1.InterfaceStateAbsent &&
-			(vmIface.InterfaceBindingMethod.Bridge != nil || vmIface.InterfaceBindingMethod.SRIOV != nil)
+			(vmIface.InterfaceBindingMethod.Bridge != nil || vmIface.InterfaceBindingMethod.SRIOV != nil) &&
+			!vmispec.IsClaimBackedMultusNetwork(vmIndexedNetworks[vmIface.Name])
 
 		shouldUpdateExistingIfaceState := existsInVMISpec &&
 			vmIface.State != vmiIfaceCopy.State &&
@@ -192,7 +195,9 @@ func syncNetworks(vmNets, vmiNets []v1.Network) []v1.Network {
 	for i, vmiNet := range updatedVMINets {
 		vmNet, exists := vmIndexedNets[vmiNet.Name]
 
-		if exists && vmNet.Multus != nil && vmiNet.Multus != nil {
+		// The NAD name of a claim-backed Multus network is not synced live (it requires a restart).
+		if exists && vmNet.Multus != nil && vmiNet.Multus != nil &&
+			!vmispec.IsClaimBackedMultusNetwork(vmNet) && !vmispec.IsClaimBackedMultusNetwork(vmiNet) {
 			updatedVMINets[i].Multus.NetworkName = vmNet.Multus.NetworkName
 		}
 	}

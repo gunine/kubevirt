@@ -38,7 +38,7 @@ func IsRestartRequired(vm *v1.VirtualMachine, vmi *v1.VirtualMachineInstance) bo
 	desiredNets := vm.Spec.Template.Spec.Networks
 	currentNets := vmi.Spec.Networks
 
-	netChangePredicates := []netChangePredicate{haveCurrentNetsBeenRemoved}
+	netChangePredicates := []netChangePredicate{haveCurrentNetsBeenRemoved, haveClaimBackedMultusNetsBeenAdded}
 	if vmi.IsMigratable() {
 		netChangePredicates = append(netChangePredicates, haveNetsChangedIgnoringNADName)
 	} else {
@@ -122,6 +122,17 @@ func haveCurrentNetsBeenRemoved(desiredNetsByName, currentNetsByName map[string]
 	return false
 }
 
+// haveClaimBackedMultusNetsBeenAdded checks if claim-backed Multus networks were added to the VM spec.
+// Their interfaces are not hotplugged; the new network is applied on the next VM start.
+func haveClaimBackedMultusNetsBeenAdded(desiredNetsByName, currentNetsByName map[string]v1.Network) bool {
+	for desiredNetName, desiredNet := range desiredNetsByName {
+		if _, currentNetExists := currentNetsByName[desiredNetName]; !currentNetExists && vmispec.IsClaimBackedMultusNetwork(desiredNet) {
+			return true
+		}
+	}
+	return false
+}
+
 func haveCurrentNetsChanged(desiredNetsByName, currentNetsByName map[string]v1.Network) bool {
 	for currentNetName, currentNet := range currentNetsByName {
 		desiredNet := desiredNetsByName[currentNetName]
@@ -145,6 +156,11 @@ func haveNetsChangedIgnoringNADName(desiredNetsByName, currentNetsByName map[str
 }
 
 func areNetsEqualIgnoringMultusNetName(net1, net2 v1.Network) bool {
+	// The NAD of a claim-backed Multus network is bound to the device allocated by its claim,
+	// therefore a NAD name change is not applied live and requires a restart.
+	if vmispec.IsClaimBackedMultusNetwork(net1) || vmispec.IsClaimBackedMultusNetwork(net2) {
+		return reflect.DeepEqual(net1, net2)
+	}
 	normalize := func(n v1.Network) v1.Network {
 		nCopy := n.DeepCopy()
 		if nCopy.Multus != nil {

@@ -71,26 +71,65 @@ func IsSecondaryMultusNetwork(net v1.Network) bool {
 	return net.Multus != nil && !net.Multus.Default
 }
 
+// IsDRANetwork reports whether the network is a DRA network (VEP #183):
+// its only source is a resourceClaim.
+// A network that combines a multus source with a resourceClaim is a Multus network, not a DRA network.
 func IsDRANetwork(net v1.Network) bool {
-	return net.NetworkSource.ResourceClaim != nil
+	return net.NetworkSource.ResourceClaim != nil &&
+		net.NetworkSource.Multus == nil &&
+		net.NetworkSource.Pod == nil
 }
 
 func HasDRANetwork(networks []v1.Network) bool {
 	return slices.ContainsFunc(networks, IsDRANetwork)
 }
 
+// IsClaimBackedMultusNetwork reports whether the network is a secondary (non-default) Multus network
+// whose device is allocated through a resourceClaim on the same network.
+// Such a network is still a secondary Multus network (see IsSecondaryMultusNetwork).
+func IsClaimBackedMultusNetwork(net v1.Network) bool {
+	return net.NetworkSource.Multus != nil &&
+		!net.NetworkSource.Multus.Default &&
+		net.NetworkSource.ResourceClaim != nil
+}
+
+func HasClaimBackedMultusNetwork(networks []v1.Network) bool {
+	return slices.ContainsFunc(networks, IsClaimBackedMultusNetwork)
+}
+
+// NetworkClaimRequest returns the claim/request referenced by a DRA network
+// or by a claim-backed Multus network, and nil for any other network.
+func NetworkClaimRequest(net v1.Network) *v1.ClaimRequest {
+	if IsDRANetwork(net) || IsClaimBackedMultusNetwork(net) {
+		return net.NetworkSource.ResourceClaim
+	}
+	return nil
+}
+
 // ExtractDRANetworkClaimRequestTuples returns the first network index
-// for each valid <claimName,requestName> tuple.
+// for each valid <claimName,requestName> tuple of DRA networks.
 func ExtractDRANetworkClaimRequestTuples(spec *v1.VirtualMachineInstanceSpec) map[string]int {
+	return extractNetworkClaimRequestTuples(spec, IsDRANetwork)
+}
+
+// ExtractClaimBackedMultusNetworkClaimRequestTuples returns the first network index
+// for each valid <claimName,requestName> tuple of claim-backed Multus networks.
+func ExtractClaimBackedMultusNetworkClaimRequestTuples(spec *v1.VirtualMachineInstanceSpec) map[string]int {
+	return extractNetworkClaimRequestTuples(spec, IsClaimBackedMultusNetwork)
+}
+
+func extractNetworkClaimRequestTuples(spec *v1.VirtualMachineInstanceSpec, predicate func(v1.Network) bool) map[string]int {
 	validPairFirstIndexByKey := map[string]int{}
 	for idx, net := range spec.Networks {
-		if !IsDRANetwork(net) ||
-			net.ResourceClaim.ClaimName == "" ||
-			net.ResourceClaim.RequestName == "" {
+		if !predicate(net) {
+			continue
+		}
+		claimRequest := NetworkClaimRequest(net)
+		if claimRequest == nil || claimRequest.ClaimName == "" || claimRequest.RequestName == "" {
 			continue
 		}
 
-		key := net.ResourceClaim.ClaimName + "/" + net.ResourceClaim.RequestName
+		key := claimRequest.ClaimName + "/" + claimRequest.RequestName
 		if _, exists := validPairFirstIndexByKey[key]; !exists {
 			validPairFirstIndexByKey[key] = idx
 		}

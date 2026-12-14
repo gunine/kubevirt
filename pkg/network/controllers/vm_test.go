@@ -299,6 +299,37 @@ var _ = Describe("VM Network Controller", func() {
 		Expect(updatedVMI.Spec.Domain.Devices.Interfaces).To(BeEmpty())
 	})
 
+	It("sync does not hotplug an interface of a claim-backed Multus network", func() {
+		clientset := fake.NewSimpleClientset()
+		c := controllers.NewVMController(clientset)
+		vmi := libvmi.New(
+			libvmi.WithInterface(libvmi.NewInterface(defaultNetName, libvmi.WithMasqueradeBinding())),
+			libvmi.WithNetwork(v1.DefaultPodNetwork()),
+			libvmi.WithResourceClaim(v1.VirtualMachineInstanceResourceClaim{Name: "gpu-vf", ResourceClaimTemplateName: new("gpu-vf")}),
+		)
+		originalVMI := vmi.DeepCopy()
+		vm := libvmi.NewVirtualMachine(vmi.DeepCopy())
+		vm.Spec.Template.Spec.Domain.Devices.Interfaces = append(vm.Spec.Template.Spec.Domain.Devices.Interfaces,
+			libvmi.NewInterface(secondaryNetName1, libvmi.WithSRIOVBinding()))
+		vm.Spec.Template.Spec.Networks = append(vm.Spec.Template.Spec.Networks,
+			*libvmi.ClaimBackedMultusNetwork(secondaryNetName1, nadName, "gpu-vf", "vf"))
+
+		_, err := clientset.KubevirtV1().VirtualMachineInstances(vmi.Namespace).Create(context.Background(), vmi, k8smetav1.CreateOptions{})
+		Expect(err).NotTo(HaveOccurred())
+
+		originalVM := vm.DeepCopy()
+		updatedVM, err := c.Sync(vm, vmi)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updatedVM).To(Equal(originalVM), "the VM keeps the new interface until it is restarted")
+
+		updatedVMI, err := clientset.KubevirtV1().
+			VirtualMachineInstances(vmi.Namespace).
+			Get(context.Background(), vmi.Name, k8smetav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updatedVMI.Spec.Networks).To(Equal(originalVMI.Spec.Networks))
+		Expect(updatedVMI.Spec.Domain.Devices.Interfaces).To(Equal(originalVMI.Spec.Domain.Devices.Interfaces))
+	})
+
 	It("sync succeeds to clear hotunplug interfaces from running VM", func() {
 		clientset := fake.NewSimpleClientset()
 		c := controllers.NewVMController(clientset)
@@ -700,6 +731,42 @@ var _ = Describe("VM Network Controller", func() {
 		Entry("by copying NAD reference to VMI for migratable VM", k8sv1.ConditionTrue, updatedNADName1),
 		Entry("by not copying NAD reference to VMI for non-migratable VM", k8sv1.ConditionFalse, nadName),
 	)
+
+	It("sync does not copy the NAD reference of a claim-backed Multus network to a migratable VMI", func() {
+		clientset := fake.NewSimpleClientset()
+		c := controllers.NewVMController(clientset)
+
+		vmi := libvmi.New(
+			libvmi.WithInterface(libvmi.NewInterface(defaultNetName, libvmi.WithMasqueradeBinding())),
+			libvmi.WithInterface(libvmi.NewInterface(secondaryNetName1, libvmi.WithSRIOVBinding())),
+			libvmi.WithNetwork(v1.DefaultPodNetwork()),
+			libvmi.WithNetwork(libvmi.ClaimBackedMultusNetwork(secondaryNetName1, nadName, "gpu-vf", "vf")),
+			libvmistatus.WithStatus(
+				libvmistatus.New(
+					libvmistatus.WithCondition(v1.VirtualMachineInstanceCondition{
+						Type:   v1.VirtualMachineInstanceIsMigratable,
+						Status: k8sv1.ConditionTrue,
+					}),
+				),
+			),
+		)
+
+		vm := libvmi.NewVirtualMachine(vmi.DeepCopy())
+
+		_, err := clientset.KubevirtV1().VirtualMachineInstances(vmi.Namespace).Create(context.Background(), vmi, k8smetav1.CreateOptions{})
+		Expect(err).NotTo(HaveOccurred())
+
+		vm.Spec.Template.Spec.Networks[1].Multus.NetworkName = updatedNADName1
+
+		_, err = c.Sync(vm, vmi)
+		Expect(err).NotTo(HaveOccurred())
+
+		updatedVMI, err := clientset.KubevirtV1().
+			VirtualMachineInstances(vmi.Namespace).
+			Get(context.Background(), vmi.Name, k8smetav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updatedVMI.Spec.Networks[1].Multus.NetworkName).To(Equal(nadName))
+	})
 
 	It("sync handles multiple NAD reference updates", func() {
 		clientset := fake.NewSimpleClientset()
